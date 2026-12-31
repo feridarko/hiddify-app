@@ -1,6 +1,7 @@
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
+import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
 import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.dart';
@@ -202,6 +203,15 @@ class SettingsPage extends HookConsumerWidget {
                 },
               ),
             ),
+          SettingsSection(
+            title: 'پشتیبانی تلگرام',
+            icon: Icons.send_rounded,
+            subtitle: const Text('@iferioi', textDirection: TextDirection.ltr),
+            onTap: () => UriUtils.tryLaunchAppOrWeb(
+              Uri.parse(Constants.telegramChannelAppUrl),
+              Uri.parse(Constants.telegramChannelUrl),
+            ),
+          ),
           if (Breakpoint(context).isMobile()) ...[
             SettingsSection(
               title: t.pages.logs.title,
@@ -268,12 +278,26 @@ class SettingsSection extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return ListTile(
-      leading: Icon(icon),
-      title: Text(title),
-      subtitle: subtitle,
-      trailing: trailing ?? const Icon(Icons.chevron_right_rounded),
-      onTap: onTap ?? () => context.go(namedLocation!),
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF8B12FF), Color(0xFF4A0A99)]),
+            borderRadius: BorderRadius.circular(13),
+            boxShadow: const [BoxShadow(color: Color(0x668B12FF), blurRadius: 12)],
+          ),
+          child: Icon(icon, color: Colors.white),
+        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: subtitle,
+        trailing: trailing ?? const Icon(Icons.chevron_right_rounded, color: Color(0xFFC46BFF)),
+        onTap: onTap ?? () => context.go(namedLocation!),
+      ),
     );
   }
 }
