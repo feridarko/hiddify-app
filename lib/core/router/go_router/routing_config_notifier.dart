@@ -1,3 +1,4 @@
+import 'package:hiddify/features/home/widget/nexora_settings.dart';
 import 'package:hiddify/features/home/widget/nexora_screens.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
@@ -225,7 +226,7 @@ class RoutingConfigNotifier extends _$RoutingConfigNotifier {
                 GoRoute(
                   name: 'settings',
                   path: '/settings',
-                  builder: (_, _) => FocusScope(node: branchesScope['settings'], child: SettingsPage()),
+                  builder: (_, _) => FocusScope(node: branchesScope['settings'], child: const NexoraSettingsPage()),
                   routes: <GoRoute>[
                     GoRoute(
                       name: 'general',
