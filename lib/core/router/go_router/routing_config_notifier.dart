@@ -1,3 +1,4 @@
+import 'package:hiddify/features/home/widget/nexora_screens.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/notification/in_app_notification_controller.dart';
@@ -145,7 +146,7 @@ class RoutingConfigNotifier extends _$RoutingConfigNotifier {
                       name: 'proxies',
                       path: 'proxies',
                       pageBuilder: (_, state) =>
-                          customTransition(TransitionType.fade, state.pageKey, const ProxiesOverviewPage()),
+                          customTransition(TransitionType.fade, state.pageKey, const NexoraServersPage()),
                     ),
                     GoRoute(
                       name: 'leakTest',

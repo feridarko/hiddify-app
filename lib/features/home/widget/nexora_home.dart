@@ -1,5 +1,6 @@
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hiddify/features/home/widget/nexora_screens.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
 import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
@@ -189,7 +190,9 @@ class NexoraHome extends HookConsumerWidget {
                   ),
                   icon: const Icon(Icons.add_rounded),
                   label: const Text('افزودن کانفیگ'),
-                  onPressed: () => ref.read(bottomSheetsNotifierProvider.notifier).showAddProfile(),
+                  onPressed: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute<void>(builder: (_) => const NexoraAddPage()),
+                  ),
                 ),
               ],
             ),
