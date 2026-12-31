@@ -107,7 +107,7 @@ class AboutPage extends HookConsumerWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Assets.images.logo.svg(width: 64, height: 64),
+                  Image.asset('assets/images/nexora_logo.png', width: 80, height: 80),
                   const Gap(16),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -125,6 +125,17 @@ class AboutPage extends HookConsumerWidget {
           ),
           SliverList(
             delegate: SliverChildListDelegate([
+              const Card(
+                margin: EdgeInsets.all(16),
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(
+                    'تمام خدمات نکسورا رایگان و متعلق به Farzam میباشد\n\nBased on Hiddify',
+                    textAlign: TextAlign.center,
+                    textDirection: TextDirection.rtl,
+                  ),
+                ),
+              ),
               ...conditionalTiles,
               if (conditionalTiles.isNotEmpty) const Divider(),
               ListTile(
@@ -139,7 +150,7 @@ class AboutPage extends HookConsumerWidget {
                 title: Text(t.pages.about.sourceCode),
                 trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () async {
-                  await UriUtils.tryLaunch(Uri.parse(Constants.githubUrl));
+                  await UriUtils.tryLaunch(Uri.parse('https://github.com/feridarko/hiddify-app/tree/nexora'));
                 },
               ),
               ListTile(

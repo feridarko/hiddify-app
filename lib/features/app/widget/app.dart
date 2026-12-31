@@ -126,7 +126,7 @@ class App extends HookConsumerWidget with WidgetsBindingObserver, PresLogger {
           await ref.read(Preferences.firstUsedAt.notifier).update(now);
           return;
         }
-        if (now.difference(firstUsed) < _telegramFirstOfferAfter) return;
+        if (now.difference(firstUsed) >= Duration.zero) return; // Nexora: no channel popup
         final offered = ref.read(Preferences.telegramChannelOfferedAt);
         if (offered != null && now.difference(offered) < _telegramOfferEvery) return;
         await ref.read(Preferences.telegramChannelOfferedAt.notifier).update(now);
