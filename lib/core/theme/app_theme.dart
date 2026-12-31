@@ -33,6 +33,18 @@ class AppTheme {
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: mode.trueBlack ? Colors.black : scheme.surface,
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF05020F), centerTitle: true),
+      cardTheme: CardThemeData(
+        color: const Color(0xFF120A26),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Color(0x668B12FF)),
+        ),
+      ),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Color(0xFF0B0419),
+        indicatorColor: Color(0x558B12FF),
+      ),
       fontFamily: fontFamily,
       fontFamilyFallback: fontFamilyFallback,
       extensions: const <ThemeExtension<dynamic>>{ConnectionButtonTheme.light},

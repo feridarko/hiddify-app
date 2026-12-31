@@ -105,7 +105,9 @@ class NexoraHome extends HookConsumerWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 36),
+                const SizedBox(height: 8),
+                Image.asset('assets/images/nexora_logo.png', height: 110),
+                const SizedBox(height: 20),
                 Center(
                   child: AnimatedBuilder(
                     animation: pulse,
