@@ -1,3 +1,4 @@
+import 'package:hiddify/features/home/widget/nexora_background.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
@@ -44,7 +45,7 @@ class NexoraSettingsPage extends ConsumerWidget {
 
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: Scaffold(
+      child: NexoraScaffold(
         appBar: AppBar(title: const Text('تنظیمات')),
         body: ListView(
           padding: const EdgeInsets.all(16),

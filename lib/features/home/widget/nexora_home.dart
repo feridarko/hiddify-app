@@ -1,3 +1,4 @@
+import 'package:hiddify/features/home/widget/nexora_background.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/features/home/widget/nexora_screens.dart';
@@ -70,7 +71,7 @@ class NexoraHome extends HookConsumerWidget {
 
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: Scaffold(
+      child: NexoraScaffold(
         body: DecoratedBox(
           decoration: const BoxDecoration(
             image: DecorationImage(

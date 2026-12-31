@@ -1,3 +1,4 @@
+import 'package:hiddify/features/home/widget/nexora_background.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hiddify/core/router/bottom_sheets/bottom_sheets_notifier.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
@@ -38,7 +39,7 @@ class NexoraServersPage extends HookConsumerWidget {
 
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: Scaffold(
+      child: NexoraScaffold(
         appBar: AppBar(
           title: const Text('لیست سرورها'),
           actions: [
@@ -150,7 +151,7 @@ class NexoraAddPage extends HookConsumerWidget {
 
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: Scaffold(
+      child: NexoraScaffold(
         appBar: AppBar(title: const Text('افزودن کانفیگ')),
         body: ListView(
           padding: const EdgeInsets.all(24),
