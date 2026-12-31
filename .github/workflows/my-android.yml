@@ -34,7 +34,14 @@ jobs:
         with:
           platform: android-apk
       - name: Build
-        run: make android-apk-release
+        shell: bash
+        run: |
+          set -o pipefail
+          make android-apk-release 2>&1 | tee build.log
+      - name: Report errors
+        if: failure()
+        run: |
+          grep -E -A3 'What went wrong|\.dart:[0-9]+:[0-9]+|Error:|error:' build.log | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/^/::error::/'
       - uses: actions/upload-artifact@v7
         with:
           name: apk
