@@ -1,0 +1,43 @@
+name: My Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Upstream Hiddify tag or branch to build
+        required: true
+        default: v6.2.1
+
+env:
+  CHANNEL: prod
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: hiddify/hiddify-app
+          ref: ${{ inputs.ref }}
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+      - uses: ./.github/actions/setup-flutter
+        with:
+          platform: android-apk
+      - name: Build
+        run: make android-apk-release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
