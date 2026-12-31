@@ -16,7 +16,7 @@ class AppTheme {
   static const fontFamilyFallback = [FontFamily.hiddify, FontFamily.emoji];
 
   ThemeData lightTheme(ColorScheme? lightColorScheme) {
-    final ColorScheme scheme = lightColorScheme ?? ColorScheme.fromSeed(seedColor: const Color(0xFF293CA0));
+    final ColorScheme scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF8B12FF));
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
@@ -28,7 +28,7 @@ class AppTheme {
 
   ThemeData darkTheme(ColorScheme? darkColorScheme) {
     final ColorScheme scheme =
-        darkColorScheme ?? ColorScheme.fromSeed(seedColor: const Color(0xFF293CA0), brightness: Brightness.dark);
+        ColorScheme.fromSeed(seedColor: const Color(0xFF8B12FF), brightness: Brightness.dark).copyWith(surface: const Color(0xFF05020F));
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
