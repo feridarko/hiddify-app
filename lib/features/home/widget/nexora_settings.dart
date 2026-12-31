@@ -6,8 +6,8 @@ import 'package:hiddify/utils/utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-const _purple = Color(0xFF8B12FF);
-const _light = Color(0xFFC46BFF);
+const _purple = Color(0xFF2FBF7F);
+const _light = Color(0xFF8FE3B8);
 
 class NexoraSettingsPage extends ConsumerWidget {
   const NexoraSettingsPage({super.key});
@@ -18,9 +18,9 @@ class NexoraSettingsPage extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0x668B12FF)),
-        gradient: const LinearGradient(colors: [Color(0xFF160B30), Color(0xFF0C0620)]),
-        boxShadow: const [BoxShadow(color: Color(0x338B12FF), blurRadius: 16)],
+        border: Border.all(color: const Color(0x662FBF7F)),
+        gradient: const LinearGradient(colors: [Color(0xFF10211A), Color(0xFF08120E)]),
+        boxShadow: const [BoxShadow(color: Color(0x332FBF7F), blurRadius: 16)],
       ),
       child: Material(type: MaterialType.transparency, child: child),
     );

@@ -16,7 +16,7 @@ class AppTheme {
   static const fontFamilyFallback = [FontFamily.hiddify, FontFamily.emoji];
 
   ThemeData lightTheme(ColorScheme? lightColorScheme) {
-    final ColorScheme scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF8B12FF));
+    final ColorScheme scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF2FBF7F));
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
@@ -28,22 +28,22 @@ class AppTheme {
 
   ThemeData darkTheme(ColorScheme? darkColorScheme) {
     final ColorScheme scheme =
-        ColorScheme.fromSeed(seedColor: const Color(0xFF8B12FF), brightness: Brightness.dark).copyWith(surface: const Color(0xFF05020F));
+        ColorScheme.fromSeed(seedColor: const Color(0xFF2FBF7F), brightness: Brightness.dark).copyWith(surface: const Color(0xFF030705));
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: mode.trueBlack ? Colors.black : scheme.surface,
-      appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF05020F), centerTitle: true),
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF030705), centerTitle: true),
       cardTheme: CardThemeData(
-        color: const Color(0xFF120A26),
+        color: const Color(0xFF0C1713),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: Color(0x668B12FF)),
+          side: const BorderSide(color: Color(0x662FBF7F)),
         ),
       ),
       navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: Color(0xFF0B0419),
-        indicatorColor: Color(0x558B12FF),
+        backgroundColor: Color(0xFF07100C),
+        indicatorColor: Color(0x552FBF7F),
       ),
       fontFamily: fontFamily,
       fontFamilyFallback: fontFamilyFallback,

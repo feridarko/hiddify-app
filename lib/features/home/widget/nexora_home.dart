@@ -10,9 +10,9 @@ import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-const _purple = Color(0xFF8B12FF);
-const _light = Color(0xFFC46BFF);
-const _card = Color(0xCC120A26);
+const _purple = Color(0xFF2FBF7F);
+const _light = Color(0xFF8FE3B8);
+const _card = Color(0xCC0C1713);
 
 class NexoraHome extends HookConsumerWidget {
   const NexoraHome({super.key});
@@ -122,7 +122,7 @@ class NexoraHome extends HookConsumerWidget {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           gradient: SweepGradient(
-                            colors: const [_purple, _light, _purple, Color(0xFF3B0A75), _purple],
+                            colors: const [_purple, _light, _purple, Color(0xFF0E4A32), _purple],
                             transform: GradientRotation(pulse.value * 6.28318),
                           ),
                           boxShadow: [
@@ -133,7 +133,7 @@ class NexoraHome extends HookConsumerWidget {
                       );
                     },
                     child: Material(
-                      color: const Color(0xFF0B0419),
+                      color: const Color(0xFF07100C),
                       shape: const CircleBorder(),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
@@ -185,7 +185,7 @@ class NexoraHome extends HookConsumerWidget {
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: _purple,
-                    foregroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF03130C),
                     minimumSize: const Size.fromHeight(56),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
