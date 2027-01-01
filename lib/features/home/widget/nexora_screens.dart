@@ -7,13 +7,13 @@ import 'package:hiddify/features/proxy/overview/proxies_overview_page.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-const _purple = Color(0xFF2FBF7F);
-const _light = Color(0xFF8FE3B8);
-const _card = Color(0xFF0C1713);
+const _purple = Color(0xFF00D9FF);
+const _light = Color(0xFF8CEEFF);
+const _card = Color(0xFF080D14);
 
 ButtonStyle _primary() => FilledButton.styleFrom(
   backgroundColor: _purple,
-  foregroundColor: const Color(0xFF03130C),
+  foregroundColor: const Color(0xFF001018),
   minimumSize: const Size.fromHeight(54),
   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
 );
@@ -96,7 +96,7 @@ class NexoraServersPage extends HookConsumerWidget {
                           color: _card,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16),
-                            side: BorderSide(color: selected ? _light : const Color(0x332FBF7F), width: selected ? 2 : 1),
+                            side: BorderSide(color: selected ? _light : const Color(0x3300D9FF), width: selected ? 2 : 1),
                           ),
                           child: ListTile(
                             leading: Text(_flag(p.ipinfo.countryCode), style: const TextStyle(fontSize: 28)),
