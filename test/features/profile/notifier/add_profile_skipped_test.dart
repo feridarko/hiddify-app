@@ -25,12 +25,16 @@ class _Repo implements ProfileRepository {
 
 class _Notifications extends InAppNotificationController {
   final shown = <(String, String)>[];
+  final actions = <ToastAction?>[];
 
   @override
   void showSuccessToast(String message, {ToastAction? action}) => shown.add(('success', message));
 
   @override
-  void showInfoToast(String message, {ToastAction? action}) => shown.add(('info', message));
+  void showInfoToast(String message, {ToastAction? action}) {
+    shown.add(('info', message));
+    actions.add(action);
+  }
 }
 
 void main() {
@@ -51,14 +55,26 @@ void main() {
     await container.read(profileRepositoryProvider.future);
     container.listen(addProfileNotifierProvider, (_, _) {});
 
-    repo.skipped = (count: 3, reason: 'vless:// unknown transport type: x');
+    repo.skipped = (
+      count: 3,
+      reason: 'vless:// unknown transport type: x',
+      links: [
+        for (var i = 1; i <= 3; i++) (file: null, number: i, name: '', reason: 'vless:// unknown transport type: x'),
+      ],
+    );
     await container.read(addProfileNotifierProvider.notifier).addConfig('content', name: 'a');
+    // a core that does not list them: no button, so the toast has the reason
+    repo.skipped = (count: 3, reason: 'vless:// unknown transport type: x', links: []);
+    await container.read(addProfileNotifierProvider.notifier).addConfig('content', name: 'c');
     repo.skipped = null;
     await container.read(addProfileNotifierProvider.notifier).addConfig('content', name: 'b');
 
     expect(notifications.shown, [
+      ('info', 'Profile saved\nConfigs that couldn’t be read: 3'),
       ('info', 'Profile saved\nConfigs that couldn’t be read: 3\nvless:// unknown transport type: x'),
       ('success', 'Profile saved'),
     ]);
+    // the button that lists each of them (hiddify-core#284)
+    expect(notifications.actions.map((action) => action?.label), ['Details', null]);
   });
 }

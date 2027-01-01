@@ -222,9 +222,10 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
         case "stop":
             stopping = true
             emitStatus()
+            let timeout = (call.arguments as? [String: Any])?["timeout"] as? Int
             load { [weak self] error in
                 if let error = error { finish(error); return }
-                self?.stop(completion: finish)
+                self?.stop(timeout: timeout ?? Self.connectionTimeout, completion: finish)
             }
         case "save":
             guard let arguments = call.arguments as? [String: Any],
@@ -240,8 +241,9 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
             load { [weak self] error in
                 guard let self = self else { return }
                 if let error = error { finish(error); return }
-                self.stop { error in
-                    if let error = error { finish(error); return }
+                // a tunnel that hangs is removed with its profile, so a stop that fails is no reason to keep it
+                self.stop(timeout: 5) { error in
+                    if let error = error { NSLog("hiddify vpn: reset without a clean stop: \(error.localizedDescription)") }
                     guard let manager = self.manager else { finish(nil); return }
                     manager.removeFromPreferences { error in
                         DispatchQueue.main.async {
@@ -322,7 +324,6 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
             proto.disconnectOnSleep = false
             let secret = try old?["secret"] as? String ?? randomSecret()
             proto.providerConfiguration = [
-                "configContent": arguments["configContent"]!,
                 "settingsJSON": arguments["settingsJSON"]!,
                 "configName": arguments["configName"] as? String ?? "Hiddify",
                 "disableMemoryLimit": arguments["disableMemoryLimit"] as? Bool ?? false,
@@ -330,11 +331,7 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
                 "port": old?["port"] as? Int ?? Int(arc4random_uniform(40000)) + 20000,
                 "secret": secret,
             ]
-            var resources: [String: Data] = [:]
-            for (name, value) in arguments["resources"] as? [String: FlutterStandardTypedData] ?? [:] {
-                resources[name] = value.data
-            }
-            proto.providerConfiguration?["resources"] = resources
+            try storeProfile(arguments, in: &proto.providerConfiguration!, compressed: true)
             applyKillSwitch(proto, settingsJSON: arguments["settingsJSON"] as? String)
             manager.protocolConfiguration = proto
             manager.localizedDescription = "Hiddify VPN"
@@ -370,19 +367,40 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
               var configuration = proto.providerConfiguration else {
             completion(vpnError("There is no saved VPN configuration.")); return
         }
-        configuration["configContent"] = arguments["configContent"]
+        // An app update brings a new system extension, but only the next start() activates it. Until
+        // then the profile must stay readable to the one that is installed: a compressed profile was
+        // saved by a start() that activated an extension which reads it, a plain one maybe not.
+        let compressed = configuration["configContent"] is Data
+        do {
+            try storeProfile(arguments, in: &configuration, compressed: compressed)
+        } catch { completion(error); return }
         configuration["settingsJSON"] = arguments["settingsJSON"]
         configuration["configName"] = arguments["configName"] as? String ?? "Hiddify"
         configuration["disableMemoryLimit"] = arguments["disableMemoryLimit"] as? Bool ?? false
-        var resources: [String: Data] = [:]
-        for (name, value) in arguments["resources"] as? [String: FlutterStandardTypedData] ?? [:] {
-            resources[name] = value.data
-        }
-        configuration["resources"] = resources
         proto.providerConfiguration = configuration
         applyKillSwitch(proto, settingsJSON: arguments["settingsJSON"] as? String)
         manager.protocolConfiguration = proto
         saveAndReload(manager, completion: completion)
+    }
+
+    /// Puts the profile and its local files in the saved VPN configuration. macOS refuses to save one
+    /// larger than 512 KB, which a subscription with many servers exceeds, so they are compressed: the
+    /// profile is then Data instead of a String, which is how SingBox.Configuration tells them apart.
+    private func storeProfile(_ arguments: [String: Any], in configuration: inout [String: Any], compressed: Bool) throws {
+        let content = arguments["configContent"] as? String ?? ""
+        var resources = (arguments["resources"] as? [String: FlutterStandardTypedData] ?? [:]).mapValues { $0.data }
+        if compressed {
+            resources = try resources.mapValues { try Self.compress($0) }
+            configuration["configContent"] = try Self.compress(Data(content.utf8))
+        } else {
+            configuration["configContent"] = content
+        }
+        configuration["resources"] = resources
+    }
+
+    /// An empty file stays empty: there is nothing to compress.
+    private static func compress(_ data: Data) throws -> Data {
+        try data.isEmpty ? data : (data as NSData).compressed(using: .zlib) as Data
     }
 
     private func setKillSwitch(on: Bool, allowLan: Bool, result: @escaping FlutterResult) {
@@ -411,7 +429,10 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
         proto.excludeLocalNetworks = on && (settings["kill-switch-allow-lan"] as? Bool ?? true)
     }
 
-    private func stop(completion: @escaping (Error?) -> Void) {
+    /// Seconds macOS is waited for to start or stop the VPN.
+    private static let connectionTimeout = 60
+
+    private func stop(timeout: Int = MacOSVPNController.connectionTimeout, completion: @escaping (Error?) -> Void) {
         guard let manager = manager else { completion(nil); return }
         // Disable on demand before stopping, or macOS may immediately reconnect.
         manager.isOnDemandEnabled = false
@@ -421,7 +442,7 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
             if manager.connection.status == .disconnected || manager.connection.status == .invalid {
                 completion(nil); return
             }
-            self.waitForConnection(connected: false, completion: completion)
+            self.waitForConnection(connected: false, timeout: timeout, completion: completion)
             manager.connection.stopVPNTunnel()
             self.connectionChanged()
         }
@@ -436,13 +457,13 @@ final class MacOSVPNController: NSObject, FlutterStreamHandler {
         }
     }
 
-    private func waitForConnection(connected: Bool, completion: @escaping (Error?) -> Void) {
+    private func waitForConnection(connected: Bool, timeout: Int = MacOSVPNController.connectionTimeout, completion: @escaping (Error?) -> Void) {
         operationID = UUID()
         let currentID = operationID
         waitingForConnection = connected
         sawConnecting = false
         pendingConnection = completion
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeout)) { [weak self] in
             guard let self = self, self.operationID == currentID, self.pendingConnection != nil else { return }
             if connected { self.manager?.connection.stopVPNTunnel() }
             self.finishConnection(vpnError("macOS timed out while \(connected ? "starting" : "stopping") the VPN."))

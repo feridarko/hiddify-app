@@ -51,11 +51,24 @@ void main() {
     await server.shutdown();
   });
 
+  // "Reset VPN profile" is for a VPN that hangs: it ended with the error of a core that did not answer, and nothing was reset
+  test('a core that does not stop does not keep the VPN profile from its reset', () async {
+    core = CoreInterfaceMacOS.withForegroundClient(CoreClient(channel), {'available': true, 'status': 'connected'});
+    await server.shutdown();
+    await expectLater(core!.stop(byUser: true), throwsA(anything));
+    operations.clear();
+
+    expect(await core!.resetTunnel(), isTrue);
+
+    expect(operations.last, 'native.reset');
+    expect(await core!.managedStatus.first, const CoreStatus.stopped(), reason: 'not left on "disconnecting"');
+  });
+
   test('stop disables a saved disconnected VPN before stopping the foreground core', () async {
     core = CoreInterfaceMacOS.withForegroundClient(CoreClient(channel), {'available': true, 'status': 'disconnected'});
     expect(core!.persistsAfterAppExit, isFalse);
 
-    expect(await core!.stop(), isTrue);
+    expect(await core!.stop(byUser: true), isTrue);
 
     expect(operations, ['native.stop', 'foreground.stop']);
     expect(await core!.managedStatus.first, const CoreStatus.stopped());
@@ -68,16 +81,72 @@ void main() {
       'status': 'disconnected',
     });
 
-    expect(await core!.stop(quiet: true), isTrue);
+    expect(await core!.stop(byUser: false, quiet: true), isTrue);
 
     expect(operations, ['foreground.stop']);
     expect(await core!.managedStatus.first, const CoreStatus.stopped());
   });
 
+  test('the tunnel service hears whether the user stops, or the app by itself', () async {
+    final service = _ExtensionControl(operations);
+    final control = Server.create(services: [service]);
+    await control.serve(address: '127.0.0.1', port: 0);
+    addTearDown(control.shutdown);
+    final nativeStops = <Object?>[];
+    messenger.setMockMethodCallHandler(methods, (call) {
+      if (call.method == 'stop') nativeStops.add((call.arguments as Map)['keepKillSwitch']);
+      return Future<Object?>.value({'available': true, 'status': 'disconnected'});
+    });
+    for (final byUser in [true, false]) {
+      core = CoreInterfaceMacOS.withForegroundClient(CoreClient(channel), {
+        'available': true,
+        'tunnelService': true,
+        'status': 'connected',
+        'port': control.port,
+        'secret': 'secret',
+      });
+      await core!.stop(byUser: byUser);
+      await core!.dispose();
+    }
+    expect(service.keepsKillSwitch, [false, true]);
+    // the stop before a start goes to the service through its command line alone
+    core = CoreInterfaceMacOS.withForegroundClient(CoreClient(channel), {
+      'available': true,
+      'tunnelService': true,
+      'status': 'connected',
+    });
+    await core!.stop(byUser: false, quiet: true);
+    expect(nativeStops, [null, true, true]);
+  });
+
+  // the VPN came up after the user had disconnected
+  test('a disconnect during the stop before a start: nothing starts', () async {
+    final directory = await Directory.systemTemp.createTemp('hiddify-mac-start-');
+    addTearDown(() => directory.delete(recursive: true));
+    final profile = File(p.join(directory.path, 'profile.json'));
+    await profile.writeAsString('{}');
+    final macos = CoreInterfaceMacOS.withForegroundClient(CoreClient(channel), {
+      'available': true,
+      'status': 'connected',
+    }, workingDirectory: directory);
+    core = macos;
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer(overrides: [rulesNotifierProvider.overrideWith(_NoRules.new)]);
+    addTearDown(container.dispose);
+    await container.read(sharedPreferencesProvider.future);
+    await macos.setOptions(container.read(ConfigOptions.singboxConfigOptions).copyWith(enableTun: true));
+
+    final started = expectLater(macos.startManaged(profile.path, 'name', false), throwsA(isA<StateError>()));
+    await macos.stop(byUser: true);
+    await started;
+    expect(operations, isNot(contains('native.start')));
+    expect(await macos.managedStatus.first, const CoreStatus.stopped(), reason: 'and no error');
+  });
+
   test('stop remains available in Debug builds without the VPN extension', () async {
     core = CoreInterfaceMacOS.withForegroundClient(CoreClient(channel), {'available': false, 'status': 'disconnected'});
 
-    expect(await core!.stop(), isTrue);
+    expect(await core!.stop(byUser: true), isTrue);
 
     expect(operations, ['foreground.stop']);
   });
@@ -89,7 +158,7 @@ void main() {
       return Future<Object?>.error(PlatformException(code: 'MACOS_VPN', message: 'Unable to save VPN preferences.'));
     });
 
-    await expectLater(core!.stop(), throwsA(isA<PlatformException>()));
+    await expectLater(core!.stop(byUser: true), throwsA(isA<PlatformException>()));
 
     expect(operations, ['native.stop']);
   });
@@ -292,6 +361,13 @@ class _ExtensionControl extends HiddifyAdminBGServiceBase {
 
   final List<String> operations;
   AdminBgStartRequest? reloaded;
+  final keepsKillSwitch = <bool>[];
+
+  @override
+  Future<AdminBgResponse> stop(ServiceCall call, AdminBgStopRequest request) async {
+    keepsKillSwitch.add(request.keepKillSwitch);
+    return AdminBgResponse(message: 'OK');
+  }
 
   @override
   Future<AdminBgResponse> reload(ServiceCall call, AdminBgStartRequest request) async {

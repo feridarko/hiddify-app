@@ -20,7 +20,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 /// Names of older versions count too: their values stay on the device (`warp-wireguard-config`, #3023).
 final _hiddenPreference = RegExp(
   'password|secret|license|token|pairing|clean-ip|report-draft|subscription_hwid|per_app_proxy_(include|exclude)_list|'
-  'trusted-wifi|allowed-ips|exclude-ranges|github-proxy|wireguard-config|private|psk|cookie|credential|account-id|'
+  'trusted-wifi|allowed-ips|exclude-ranges|github-proxy|selected_proxies|wireguard-config|private|psk|cookie|credential|account-id|'
   r'client-id|(^|[-_.])key($|[-_.])',
   caseSensitive: false,
 );
@@ -131,9 +131,17 @@ Future<Map<String, Object?>> _profiles(Ref ref) async {
 /// The core that runs the tunnel: memory, goroutines and connections tell a leak or a hang apart
 /// from a network that drops everything.
 Future<Map<String, Object?>> _core(Ref ref) async {
-  final core = ref.read(hiddifyCoreServiceProvider).core;
-  final info = await core.bgClient.getSystemInfo(Empty(), options: CallOptions(timeout: const Duration(seconds: 3)));
+  final client = ref.read(hiddifyCoreServiceProvider).core.bgClient;
+  final options = CallOptions(timeout: const Duration(seconds: 3));
+  final (info, status) = await (
+    client.getSystemInfo(Empty(), options: options),
+    // a new listener is told the state first
+    client.coreInfoListener(Empty(), options: options).cancelOnUnsubscribe.first,
+  ).wait;
   return {
+    // coreState in metadata.json is of the core that writes the report. On iOS and desktop another
+    // one may run the tunnel, and STOPPED there while connected was read as a fault (#3161)
+    'state': status.coreState.name,
     'memory': info.memory.toInt(),
     'goroutines': info.goroutines,
     'connectionsIn': info.connectionsIn,

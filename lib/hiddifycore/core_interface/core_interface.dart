@@ -143,6 +143,15 @@ Future<CoreInfoResponse> restartAndConfirm(
   }
 }
 
+/// A start or restart that a newer one took the place of: the connection and its status are the newer
+/// one's, and this one did not fail.
+class StartReplaced implements Exception {
+  const StartReplaced();
+
+  @override
+  String toString() => 'Another connection was started meanwhile.';
+}
+
 class CoreInterface {
   late CoreClient fgClient;
   late CoreClient bgClient;
@@ -192,7 +201,10 @@ class CoreInterface {
     return false;
   }
 
-  Future<bool> stop() async {
+  /// Stops the core. [byUser]: the user asked for it, or did what ends the connection (quit the app,
+  /// deleted the profile). When the app stops by itself, to clean up or to connect again, the kill
+  /// switch's firewall stays: the user still counts on it (hiddify-app#3106).
+  Future<bool> stop({required bool byUser}) async {
     return false;
   }
 

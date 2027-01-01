@@ -11,6 +11,7 @@ import 'package:hiddify/features/profile/config_editor/pages/protocol_picker_pag
 import 'package:hiddify/features/profile/config_editor/pages/proxy_editor_page.dart';
 import 'package:hiddify/features/profile/config_editor/pages/proxy_wizard_page.dart';
 import 'package:hiddify/features/profile/config_editor/widgets/config_editor.dart';
+import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -77,6 +78,46 @@ void main() {
       },
     ],
   };
+
+  testWidgets('marks the proxies the filter of the profile leaves out, and keeps them in the config', (tester) async {
+    String? changed;
+    const numbered = {
+      'outbounds': [
+        {'type': 'socks', 'tag': 'Days left: 30 § 0', 'server': '127.0.0.1', 'server_port': 80},
+        {'type': 'shadowsocks', 'tag': 'Main § 1', 'server': '1.2.3.4', 'server_port': 443, 'method': 'aes-128-gcm'},
+      ],
+    };
+    Future<void> show(UserOverride? userOverride) => pump(
+      tester,
+      Scaffold(
+        body: ConfigEditor(json: jsonEncode(numbered), userOverride: userOverride, onChanged: (v) => changed = v),
+      ),
+    );
+
+    await show(null);
+    expect(find.text('Filtered out'), findsNothing);
+    // the names are shown without the numbers that keep the tags apart
+    expect(find.text('Days left: 30'), findsOneWidget);
+    expect(find.text('Main'), findsOneWidget);
+
+    // the filter as it is typed, before a save
+    await show(const UserOverride(dropNames: ['days']));
+    expect(find.text('Filtered out'), findsOneWidget);
+    expect(find.textContaining('Filtered out: 1 of 2.'), findsOneWidget);
+    expect(find.text('Days left: 30'), findsOneWidget);
+
+    await show(const UserOverride(keepNames: ['nothing']));
+    expect(find.text('Filtered out'), findsNothing);
+    expect(find.text('The filter leaves no proxy, so all of them are used.'), findsOneWidget);
+
+    // a change of another proxy keeps the one left out, with its whole tag
+    await show(const UserOverride(dropNames: ['days']));
+    await tester.tap(find.byType(PopupMenuButton<VoidCallback>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Duplicate'));
+    await tester.pumpAndSettle();
+    expect(changed, contains('Days left: 30 § 0'));
+  });
 
   testWidgets('lists the proxies with their summaries, and edits as JSON stays reachable', (tester) async {
     String? changed;
@@ -301,32 +342,127 @@ void main() {
     expect(((draft?['tls'] as Map)['utls'] as Map)['fingerprint'], 'chrome');
   });
 
-  testWidgets('"Clean up" removes the duplicates it picks first, and undo brings them back', (tester) async {
+  // 'uTLS is required by reality client'
+  test('REALITY keeps uTLS, with the fingerprint of Chrome when none is picked', () {
+    Map<String, dynamic> tls(Map<String, dynamic> utls, {required bool reality}) =>
+        withUsedUtls({
+              'type': 'vless',
+              'tls': {
+                'enabled': true,
+                'utls': utls,
+                if (reality) 'reality': {'enabled': true},
+              },
+            })['tls']
+            as Map<String, dynamic>;
+    expect(tls({'enabled': true}, reality: true)['utls'], {'enabled': true, 'fingerprint': 'chrome'});
+    expect(tls({'enabled': true, 'fingerprint': 'firefox'}, reality: true)['utls'], {
+      'enabled': true,
+      'fingerprint': 'firefox',
+    });
+    expect(tls({'enabled': true}, reality: false).containsKey('utls'), isFalse);
+  });
+
+  // the core refuses uTLS for QUIC and naive, and a proxy of the wizard never connected
+  for (final (type, takes) in [('hysteria2', false), ('tuic', false), ('naive', false), ('trojan', true)]) {
+    testWidgets('the wizard offers a fingerprint for $type: $takes, and adds none by itself', (tester) async {
+      Map<String, dynamic>? draft;
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async => draft = await ProxyWizardPage.open(
+                context,
+                kind: ConfigItemKind.outbound,
+                type: type,
+                tags: const [],
+                data: data,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(1), 'example.com');
+      await tester.enterText(find.byType(TextField).at(2), '443');
+      var offered = false;
+      for (var i = 0; i < 6 && find.text('Create draft').evaluate().isEmpty; i++) {
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        for (final field in find.byType(TextField).evaluate().toList()) {
+          final widget = field.widget as TextField;
+          if (find.text('Create draft').evaluate().isEmpty && (widget.controller?.text.isEmpty ?? false) && i == 0) {
+            await tester.enterText(find.byWidget(widget), 'secret');
+          }
+        }
+        await tester.pumpAndSettle();
+        final tls = find.text('TLS');
+        if (type == 'trojan' && tls.evaluate().isNotEmpty) {
+          await tester.tap(tls.first);
+          await tester.pumpAndSettle();
+        }
+        offered |= find.byKey(const ValueKey('tls.utls.fingerprint')).evaluate().isNotEmpty;
+      }
+      await tester.tap(find.text('Create draft'));
+      await tester.pumpAndSettle();
+      expect(offered, takes);
+      expect((draft?['tls'] as Map)['enabled'], true);
+      expect((draft?['tls'] as Map).containsKey('utls'), false);
+    });
+  }
+
+  // their TLS has no `enabled` and no `utls`, and the core refuses a config with an unknown field (#3102)
+  for (final (type, steps) in [('openconnect', 3), ('openvpn-client', 2), ('masque', 3)]) {
+    testWidgets('the wizard has no security step for $type, which is always in TLS', (tester) async {
+      Map<String, dynamic>? draft;
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async => draft = await ProxyWizardPage.open(
+                context,
+                kind: type == 'masque' ? ConfigItemKind.outbound : ConfigItemKind.endpoint,
+                type: type,
+                tags: const [],
+                data: data,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Step 1 of $steps'), findsOneWidget);
+      if (type != 'openconnect') return;
+      await tester.enterText(find.byType(TextField).at(1), 'vpn.example.com');
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Login group'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'alice');
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create draft'));
+      await tester.pumpAndSettle();
+      expect(draft, isNotNull);
+      expect(draft!.containsKey('tls'), isFalse);
+      expect(draft!['username'], 'alice');
+    });
+  }
+
+  testWidgets('a repeated proxy is marked; which ones run is not set here', (tester) async {
     final copy = {...(config['outbounds']! as List<dynamic>)[0] as Map<String, dynamic>, 'tag': 'my-vless copy'};
     final json = jsonEncode({
       ...config,
       'outbounds': [...config['outbounds']! as List<dynamic>, copy],
     });
-    String? changed;
-    await pump(tester, Scaffold(body: ConfigEditor(json: json, onChanged: (v) => changed = v)));
-    expect(find.text('my-vless copy'), findsOneWidget);
+    await pump(tester, Scaffold(body: ConfigEditor(json: json, onChanged: (_) {})));
     expect(find.byTooltip('Same as “my-vless”'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Clean up proxies'));
-    await tester.pumpAndSettle();
-    expect(find.text('Duplicates (1)'), findsOneWidget);
-    expect(find.text('Insecure (1)'), findsOneWidget);
-    expect(find.text('Unreadable (0)'), findsOneWidget);
-    await tester.tap(find.text('Remove 1 proxy'));
-    await tester.pumpAndSettle();
-    expect(find.text('my-vless copy'), findsNothing);
-    expect(find.text('plain'), findsOneWidget);
-    expect(((jsonDecode(changed!) as Map<String, dynamic>)['outbounds'] as List).length, 2);
-
-    await tester.tap(find.text('Undo'));
-    await tester.pumpAndSettle();
-    expect(find.text('my-vless copy'), findsOneWidget);
-    expect(((jsonDecode(changed!) as Map<String, dynamic>)['outbounds'] as List).length, 3);
+    expect(find.byTooltip('Filter proxies'), findsNothing);
+    expect(find.byIcon(Icons.cleaning_services_outlined), findsNothing);
   });
 
   // the first proxy, through its menu
@@ -353,21 +489,6 @@ void main() {
     expect(find.text('my-vless'), findsNothing);
   });
 
-  testWidgets('the undo of "Clean up" closes by itself', (tester) async {
-    await pump(tester, Scaffold(body: ConfigEditor(json: jsonEncode(config), onChanged: (_) {})));
-    await tester.tap(find.byTooltip('Clean up proxies'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Insecure (1)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove 1 proxy'));
-    await tester.pumpAndSettle();
-    expect(find.text('Undo'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 9));
-    await tester.pumpAndSettle();
-    expect(find.text('Undo'), findsNothing);
-    expect(find.text('plain'), findsNothing);
-  });
-
   testWidgets('an undo pressed after the editor is gone changes nothing', (tester) async {
     var changes = 0;
     late StateSetter rebuild;
@@ -391,47 +512,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(changes, 1);
-  });
-
-  testWidgets('opened from the profile menu, it asks what to clean up at once', (tester) async {
-    await pump(tester, Scaffold(body: ConfigEditor(json: jsonEncode(config), onChanged: (_) {}, openCleanUp: true)));
-    expect(find.text('Insecure (1)'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(find.text('Insecure (1)'), findsNothing);
-    expect(find.text('plain'), findsOneWidget);
-  });
-
-  testWidgets('asked once, it does not ask again when the page builds the editor anew', (tester) async {
-    // as the profile page does: it keeps whether the question is still to come, and a change to the
-    // profile can build a new editor
-    var pending = true;
-    var generation = 0;
-    late StateSetter rebuild;
-    await pump(
-      tester,
-      Scaffold(
-        body: StatefulBuilder(
-          builder: (context, setState) {
-            rebuild = setState;
-            return ConfigEditor(
-              key: ValueKey(generation),
-              json: jsonEncode(config),
-              onChanged: (_) {},
-              openCleanUp: pending,
-              onCleanUpAsked: () => pending = false,
-            );
-          },
-        ),
-      ),
-    );
-    expect(find.text('Insecure (1)'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    rebuild(() => generation++);
-    await tester.pumpAndSettle();
-    expect(find.text('Insecure (1)'), findsNothing);
-    expect(find.text('plain'), findsOneWidget);
   });
 
   testWidgets('on a phone, the search field takes the row so the typed text is visible (#2997)', (tester) async {
@@ -470,6 +550,50 @@ void main() {
     await tester.tap(find.byIcon(Icons.close_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Add proxy'), findsOneWidget);
+    expect(find.text('p1'), findsOneWidget);
+  });
+
+  testWidgets('an open search can be closed after removals left few proxies (#3034)', (tester) async {
+    final five = {
+      'outbounds': [
+        for (var i = 0; i < 5; i++) {'type': 'socks', 'tag': 'p$i', 'server': '5.6.7.$i', 'server_port': 1080},
+      ],
+    };
+    await pump(tester, Scaffold(body: ConfigEditor(json: jsonEncode(five), onChanged: (_) {})));
+    await tester.tap(find.byIcon(Icons.search_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(find.text('p0'), findsNothing);
+    expect(find.text('Add proxy'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.close_rounded).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Add proxy'), findsOneWidget);
+  });
+
+  // a Save that failed closed the search to show the error, and the list stayed filtered
+  testWidgets('a search the page closes filters the list no more', (tester) async {
+    final searching = ValueNotifier(false);
+    addTearDown(searching.dispose);
+    final many = {
+      'outbounds': [
+        for (var i = 0; i < 6; i++) {'type': 'socks', 'tag': 'p$i', 'server': '5.6.7.$i', 'server_port': 1080},
+      ],
+    };
+    await pump(
+      tester,
+      Scaffold(body: ConfigEditor(json: jsonEncode(many), onChanged: (_) {}, searching: searching)),
+    );
+    await tester.tap(find.byIcon(Icons.search_rounded));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'p3');
+    await tester.pumpAndSettle();
+    expect(find.text('p1'), findsNothing);
+    searching.value = false;
+    await tester.pumpAndSettle();
     expect(find.text('p1'), findsOneWidget);
   });
 }

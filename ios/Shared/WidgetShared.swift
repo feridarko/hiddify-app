@@ -70,6 +70,93 @@ public struct WidgetSnapshot: Codable, Equatable {
         insecure = nil
         chainState = nil
     }
+
+    /// Connected or on the way to it: the next tap on the Hi button stops.
+    var up: Bool { running || status == "connecting" }
+
+    /// Makes this what the widget shows the moment the Hi button is tapped, before the tunnel answers,
+    /// as WidgetVPN then does. Returns whether the tap only arms the kill switch's hold-to-stop;
+    /// [armed] says that the tap before it did.
+    mutating func tap(armed: Bool) -> Bool {
+        // on its way down: a tap does nothing
+        if status == "disconnecting" { return false }
+        if up, holdToStop == true, !armed { return true }
+        endConnection(status: up ? "disconnecting" : "connecting")
+        return false
+    }
+}
+
+/// The running connection as the packet tunnel's core tells it (ExtensionProvider), also while the
+/// app does not run: the app's snapshot stays as it was when iOS suspended the app.
+public struct WidgetConnection: Codable, Equatable {
+    /// waiting, on, error
+    public var status: String
+    public var ping: Int
+    public var proxy: String?
+    /// The core's own name of the group that chose the server: "lowest", "balance", or a profile's group.
+    public var group: String?
+    public var type: String?
+    public var flag: String?
+    public var insecure: Bool
+    /// The chain hop's state, as [WidgetSnapshot.chainState]; nil without a chain.
+    public var hop: String?
+
+    public init(
+        status: String, ping: Int, proxy: String? = nil, group: String? = nil, type: String? = nil,
+        country: String = "", insecure: Bool = false, hop: String? = nil
+    ) {
+        func some(_ text: String?) -> String? { text?.isEmpty == false ? text : nil }
+        self.status = status
+        self.ping = ping
+        self.proxy = some(proxy)
+        self.group = some(group)
+        self.type = some(type)
+        flag = Self.flag(of: country, name: proxy ?? "")
+        self.insecure = insecure
+        self.hop = some(hop)
+    }
+
+    /// What the widget must show soon. A new ping alone waits for its next look (HiddifyWidget
+    /// reloadPolicy): iOS gives a widget a few dozen reloads a day.
+    func tellsMore(than last: WidgetConnection?) -> Bool {
+        guard var last else { return true }
+        func kind(_ ping: Int) -> Int { ping <= 0 ? 0 : ping < 65000 ? 1 : 2 }
+        guard kind(ping) == kind(last.ping) else { return true }
+        last.ping = ping
+        return self != last
+    }
+
+    /// The flag of [country], unless [name] starts with one (home_widget_sync.dart _flagOf).
+    private static func flag(of country: String, name: String) -> String? {
+        let letters = country.uppercased().unicodeScalars
+        guard letters.count == 2, letters.allSatisfy({ ("A"..."Z").contains($0) }) else { return nil }
+        if let first = name.unicodeScalars.first, (0x1F1E6...0x1F1FF).contains(first.value) { return nil }
+        var flag = String.UnicodeScalarView()
+        flag.append(contentsOf: letters.compactMap { UnicodeScalar(0x1F1E6 + $0.value - 0x41) })
+        return String(flag)
+    }
+}
+
+extension WidgetSnapshot {
+    /// Puts the tunnel's [connection] in the place of the app's. [newer]: it changed after the app
+    /// wrote. When it did not it still counts while the app only waited for a ping: iOS may suspend
+    /// the app before it writes what came of that.
+    mutating func follow(_ connection: WidgetConnection, newer: Bool) {
+        guard running, newer || status == "waiting" || (ping ?? 0) <= 0 else { return }
+        if status != connection.status {
+            status = connection.status
+            statusText = nil
+        }
+        ping = connection.ping
+        if let hop = connection.hop, chain != nil { chainState = hop }
+        guard let proxy = connection.proxy else { return }
+        self.proxy = proxy
+        // the core's own groups by the names the app gives them
+        group = connection.group.map { l?["g_\($0)"] ?? $0 }
+        type = connection.type
+        flag = connection.flag
+        insecure = connection.insecure ? true : nil
+    }
 }
 
 /// A profile of the widget's list, as the app's profile card shows it (widgetProfileList).
@@ -83,8 +170,8 @@ public struct WidgetProfile: Codable, Equatable, Identifiable {
 }
 
 /// The widget's store in the app group. The app writes its snapshot, the packet tunnel its own
-/// status; each write reloads the widget's timeline and the Control Center toggle, and nothing else
-/// ever does.
+/// status and the connection its core tells; each write reloads the widget's timeline and the
+/// Control Center toggle, but for a new ping alone ([saveConnection]).
 public enum WidgetShared {
     public static let kind = "HiddifyWidget"
     /// The widget before iOS 17, without Edit Widget (HiddifyWidget.swift).
@@ -96,12 +183,15 @@ public enum WidgetShared {
     private static let snapshotAtKey = "widget.snapshotAt"
     private static let serviceKey = "widget.service"
     private static let serviceAtKey = "widget.serviceAt"
+    private static let connectionKey = "widget.connection"
+    private static let connectionAtKey = "widget.connectionAt"
     private static let stoppedAtKey = "widget.stoppedAt"
     private static let startedProfileKey = "widget.startedProfile"
     private static let alwaysOnKey = "widget.alwaysOn"
     private static let openLinkKey = "widget.openLink"
     private static let openLinkAtKey = "widget.openLinkAt"
     private static let pickingKey = "widget.picking"
+    private static let pickingPageKey = "widget.pickingPage"
     private static let stopArmedAtKey = "widget.stopArmedAt"
     private static let updatingAtKey = "widget.updatingAt"
     private static let updateResultAtKey = "widget.updateResultAt"
@@ -165,13 +255,17 @@ public enum WidgetShared {
         load().updating == true && (defaults?.double(forKey: snapshotAtKey) ?? 0) > start.timeIntervalSince1970
     }
 
-    /// Whether the large widget shows the profile list in its place (Android's 4x4 does too): opened
-    /// by its profile card, closed by its button or a pick. One for every large widget: iOS tells a
-    /// widget's intent nothing of which widget it came from.
-    public static var picking: Bool { defaults?.bool(forKey: pickingKey) ?? false }
+    /// The size (WidgetFamily) whose widgets show the profile list in their place, nil when none does:
+    /// opened by the profile's card, closed by its button or a pick. One for every widget of a size:
+    /// iOS tells a widget's intent nothing of which widget it came from.
+    public static var picking: String? { defaults?.string(forKey: pickingKey) }
 
-    public static func setPicking(_ open: Bool) {
-        defaults?.set(open, forKey: pickingKey)
+    /// The page that list was turned to, nil until it is: it opens at the active profile's.
+    public static var pickingPage: Int? { defaults?.object(forKey: pickingPageKey) as? Int }
+
+    public static func setPicking(_ size: String?, page: Int? = nil) {
+        defaults?.set(size, forKey: pickingKey)
+        defaults?.set(page, forKey: pickingPageKey)
         reload()
     }
 
@@ -264,6 +358,29 @@ public enum WidgetShared {
         if status == "stopped" { defaults?.set(now, forKey: stoppedAtKey) }
     }
 
+    /// Keeps the running [connection]; the tunnel's core tells each change of it. The widget is
+    /// reloaded only for what it must show soon.
+    public static func saveConnection(_ connection: WidgetConnection) {
+        guard let defaults, let data = try? JSONEncoder().encode(connection) else { return }
+        let last = self.connection
+        defaults.set(data, forKey: connectionKey)
+        defaults.set(Date().timeIntervalSince1970, forKey: connectionAtKey)
+        if connection.tellsMore(than: last) { reload() }
+    }
+
+    /// A tunnel starts: what the last one told is over, also when iOS ended it without a word.
+    public static func forgetConnection() {
+        defaults?.removeObject(forKey: connectionKey)
+        defaults?.removeObject(forKey: connectionAtKey)
+    }
+
+    /// The connection the running tunnel's core told last; nil before it did and once the tunnel stopped.
+    public static var connection: WidgetConnection? {
+        guard let defaults, let data = defaults.data(forKey: connectionKey),
+              defaults.double(forKey: connectionAtKey) > defaults.double(forKey: stoppedAtKey) else { return nil }
+        return try? JSONDecoder().decode(WidgetConnection.self, from: data)
+    }
+
     /// How long "connecting" and "disconnecting" are believed without an answer ([follow]).
     public static let answerWindow: TimeInterval = 30
 
@@ -281,8 +398,8 @@ public enum WidgetShared {
         if wrong { setServiceStatus(up ? "started" : "stopped") }
     }
 
-    /// The app's snapshot, with the tunnel's status when that changed after it. The one place that
-    /// decides what the widget shows as the status.
+    /// The app's snapshot, with the tunnel's status and connection when they changed after it. The one
+    /// place that decides what the widget shows as the status.
     public static func load() -> WidgetSnapshot {
         guard let defaults else { return WidgetSnapshot() }
         var snapshot = defaults.data(forKey: snapshotKey).flatMap { try? JSONDecoder().decode(WidgetSnapshot.self, from: $0) } ?? WidgetSnapshot()
@@ -293,6 +410,7 @@ public enum WidgetShared {
             let status = service == "started" ? "on" : service == "stopped" ? "off" : service
             if phase(status) != phase(snapshot.status) { snapshot.endConnection(status: status) }
         }
+        if let connection { snapshot.follow(connection, newer: defaults.double(forKey: connectionAtKey) > snapshotAt) }
         return snapshot
     }
 
@@ -322,13 +440,26 @@ public enum WidgetShared {
     }
 }
 
+/// Who started the tunnel. Only the app passes the port of the tunnel's core, and only the app sends that
+/// core a Start next. Other options do not tell: iOS passes its own in an On-Demand start
+/// ("is-on-demand"), and none in a start from the Settings or the widget.
+enum TunnelStart {
+    static let portOption = "GrpcServiceModePort"
+
+    case system, app
+
+    init(options: [String: NSObject]?) {
+        self = options?[Self.portOption] == nil ? .system : .app
+    }
+}
+
 extension NEVPNManager {
-    /// Always-on is iOS On-Demand with a rule that connects on any network.
+    /// Always-on is iOS On-Demand with a rule that connects on any network. It has no probeURL: iOS
+    /// would then not connect where that address is blocked, and leave the traffic out of the VPN.
     func setOnDemand(_ on: Bool) {
         if on {
             let rule = NEOnDemandRuleConnect()
             rule.interfaceTypeMatch = .any
-            rule.probeURL = URL(string: "http://captive.apple.com")
             onDemandRules = [rule]
         } else {
             onDemandRules = []

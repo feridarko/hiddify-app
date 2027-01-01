@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiddify/features/profile/data/profile_credentials.dart';
+import 'package:hiddify/features/profile/widget/credentials_dialog.dart';
 import 'package:hiddify/features/proxy/model/proxy_entity.dart';
 
 void main() {
@@ -52,6 +53,115 @@ void main() {
       expect(carried['username'], 'u');
       expect(carried['password'], 'old');
       expect((carried['tls'] as Map)['certificate_sha256'], [fingerprint]);
+    });
+  });
+
+  group('OpenConnect', () {
+    String openconnect({String username = '', Object? ca = const ['CA'], List<String>? pinned, Map<String, dynamic> more = const {}}) =>
+        jsonEncode({
+          'endpoints': [
+            {
+              'type': 'openconnect',
+              'tag': 'vpn',
+              'server': 'vpn.example.com:8443',
+              if (username.isNotEmpty) 'username': username,
+              if (username.isNotEmpty) 'password': 'old',
+              ...more,
+              'tls': {'certificate_authority': ?ca, 'peer_fingerprint': ?pinned},
+            },
+          ],
+        });
+
+    test('a trusted certificate is pinned by its public key, in place of the authority', () {
+      final trusted = endpoint(ProfileCredentials.ovpnJsonTrusting(openconnect(), 'vpn', fingerprint)!)['tls'] as Map;
+      expect(trusted, {
+        'peer_fingerprint': ['sha256:$fingerprint'],
+      });
+      expect(ProfileCredentials.ovpnCasReplaced(openconnect(), 'vpn'), contains('vpn'));
+    });
+
+    test('an update keeps what the user gave while the server sends the same authority', () {
+      final replaced = ProfileCredentials.ovpnCasReplaced(openconnect(), 'vpn');
+      final old = openconnect(username: 'u', ca: null, pinned: ['sha256:$fingerprint']);
+      final carried = endpoint(ProfileCredentials.carryOvpnEdits(old, openconnect(), casReplaced: replaced).json);
+      expect(carried['username'], 'u');
+      expect(carried['tls'], {
+        'peer_fingerprint': ['sha256:$fingerprint'],
+      });
+      final other = openconnect(ca: ['OTHER']);
+      expect(endpoint(ProfileCredentials.carryOvpnEdits(old, other, casReplaced: replaced).json)['tls'], {
+        'certificate_authority': ['OTHER'],
+      });
+    });
+
+    // an openconnect:// link gives an endpoint without "tls": the trust was gone at each update
+    test('an update of an endpoint without TLS options keeps the trusted certificate', () {
+      final sent = jsonEncode({
+        'endpoints': [
+          {'type': 'openconnect', 'tag': 'vpn', 'server': 'vpn.example.com:8443'},
+        ],
+      });
+      final trusted = ProfileCredentials.ovpnJsonTrusting(sent, 'vpn', fingerprint)!;
+      expect(endpoint(ProfileCredentials.carryOvpnEdits(trusted, sent).json)['tls'], {
+        'peer_fingerprint': ['sha256:$fingerprint'],
+      });
+      expect(ProfileCredentials.carryOvpnEdits(sent, sent).json, sent);
+
+      // the first certificate authority the server sends is a new one
+      final none = ProfileCredentials.ovpnCasReplaced(sent, 'vpn');
+      final updated = ProfileCredentials.carryOvpnEdits(trusted, sent, casReplaced: none);
+      final next = ProfileCredentials.carryOvpnEdits(updated.json, openconnect(), casReplaced: updated.casReplaced);
+      expect(endpoint(next.json)['tls'], {
+        'certificate_authority': ['CA'],
+      });
+
+      // the certificate changes and is trusted again: the authority put aside at first is still the one
+      final digests = ProfileCredentials.ovpnCasReplaced(openconnect(), 'vpn');
+      final first = ProfileCredentials.ovpnJsonTrusting(openconnect(), 'vpn', fingerprint)!;
+      expect({...digests, ...ProfileCredentials.ovpnCasReplaced(first, 'vpn')}, digests);
+
+      // one more address of the same OpenVPN server
+      String ovpn(List<String> hosts, Map<String, dynamic> tls) => jsonEncode({
+        'endpoints': [
+          {
+            'type': 'openvpn-client',
+            'tag': 'o',
+            'servers': [
+              for (final host in hosts) {'server': host, 'server_port': 1194},
+            ],
+            'tls': tls,
+          },
+        ],
+      });
+      final pin = {
+        'peer_fingerprint': [fingerprint],
+      };
+      final more = ProfileCredentials.carryOvpnEdits(ovpn(['a'], pin), ovpn(['b', 'A'], {'certificate': 'CA'}));
+      expect(endpoint(more.json)['tls'], pin);
+      final other = ProfileCredentials.carryOvpnEdits(ovpn(['a'], pin), ovpn(['b'], {'certificate': 'CA'}));
+      expect(endpoint(other.json)['tls'], {'certificate': 'CA'});
+
+      // the certificate is not of the server that took the place, nor of another protocol there
+      final moved = sent.replaceAll('vpn.example.com', 'new.example.com');
+      expect(endpoint(ProfileCredentials.carryOvpnEdits(trusted, moved).json)['tls'], isNull);
+      final sstp = trusted.replaceAll('"openconnect"', '"sstp-client"').replaceAll('peer_fingerprint', 'certificate_sha256');
+      expect(endpoint(ProfileCredentials.carryOvpnEdits(sstp, sent).json)['tls'], isNull);
+    });
+
+    test('is asked for credentials when added, unless it signs in without them', () {
+      expect(ProfileCredentials.vpnJsonNeedsCredentials(openconnect()), isTrue);
+      expect(ProfileCredentials.vpnJsonServer(openconnect()), (server: 'vpn.example.com:8443', type: 'openconnect'));
+      expect(ProfileCredentials.vpnJsonNeedsCredentials(openconnect(username: 'u')), isFalse);
+      expect(ProfileCredentials.vpnJsonNeedsCredentials(openconnect(more: {'cookie': 'c'})), isFalse);
+    });
+
+    test('the errors of the core that credentials answer, and the ones they do not', () {
+      expect(ProfileCredentials.ovpnAuthFailed('authentication failed: gateway rejected the primary credentials'), isTrue);
+      expect(ProfileCredentials.ovpnAuthFailed('authentication failed: dynamic challenge required: OTP'), isFalse);
+      expect(vpnServerOf('OpenConnect'), VpnServer.openconnect);
+      expect(vpnServerOf('SSTP Client'), VpnServer.sstp);
+      expect(vpnServerOf('OpenVPN Client'), VpnServer.openvpn);
+      expect(vpnServerOf('VLESS'), isNull);
     });
   });
 
@@ -107,9 +217,22 @@ void main() {
         ],
       });
       expect(ProfileCredentials.vpnJsonNeedsCredentials(alone), isTrue);
-      expect(ProfileCredentials.vpnJsonServer(alone), (server: 'vpn.example.com', sstp: false));
+      expect(ProfileCredentials.vpnJsonServer(alone), (server: 'vpn.example.com', type: 'openvpn-client'));
       final filled = jsonDecode(ProfileCredentials.vpnJsonWithCredentials(alone, (username: 'u', password: 'p'))) as Map;
       expect(filled['username'], 'u');
+    });
+
+    // hiddify-app#3116: with a subscription's lines above the JSON it was saved without asking
+    test('comment lines before the JSON do not hide it, and are kept', () {
+      const lines = '#profile-title: Example\r\n\n// note\n#profile-update-interval: 12\n';
+      final json = '$lines${stored()}';
+      expect(ProfileCredentials.vpnJsonNeedsCredentials(json), isTrue);
+      final filled = ProfileCredentials.vpnJsonWithCredentials(json, (username: 'u', password: 'p'));
+      expect(filled, startsWith('$lines{'));
+      expect(ProfileCredentials.vpnJsonNeedsCredentials(filled), isFalse);
+      expect(endpoint(filled.substring(lines.length))['username'], 'u');
+      expect(ProfileCredentials.vpnJsonNeedsCredentials('$lines${stored(username: 'u')}'), isFalse);
+      expect(ProfileCredentials.vpnJsonNeedsCredentials(lines), isFalse);
     });
 
     test('one with credentials, a static key, other configs and text are not asked for', () {
@@ -131,7 +254,7 @@ void main() {
           {'type': 'sstp-client', 'tag': 'vpn', 'server': 'sstp.example.com'},
         ],
       });
-      expect(ProfileCredentials.vpnJsonServer(sstp), (server: 'sstp.example.com', sstp: true));
+      expect(ProfileCredentials.vpnJsonServer(sstp), (server: 'sstp.example.com', type: 'sstp-client'));
     });
   });
 
@@ -143,6 +266,15 @@ void main() {
       expect(ProfileCredentials.ovpnUsername(json, 'shown tag'), 'u', reason: 'the only endpoint');
       expect(ProfileCredentials.ovpnJsonWithCredentials('{"outbounds":[]}', 'vpn', (username: 'u', password: 'p')), isNull);
       expect(ProfileCredentials.ovpnJsonWithCredentials('not json', 'vpn', (username: 'u', password: 'p')), isNull);
+    });
+
+    // #3060: the same answer changes no config, which a hot reload would then not apply
+    test('tells the same answer from a new one', () {
+      final json = ProfileCredentials.ovpnJsonWithCredentials(stored(), 'vpn', (username: 'u', password: 'p'))!;
+      String answer(String password) =>
+          ProfileCredentials.ovpnJsonWithCredentials(json, 'vpn', (username: 'u', password: password))!;
+      expect(ProfileCredentials.sameConfig(jsonEncode(jsonDecode(json)), answer('p')), isTrue);
+      expect(ProfileCredentials.sameConfig(json, answer('q')), isFalse);
     });
 
     // #2989: an OpenVPN endpoint of the unblocker's profile shows in the core as

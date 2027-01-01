@@ -104,8 +104,9 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
   Future<String> setup(Directories directories, bool debug, int mode) async {
     if (_nativeSubscription != null) {
       // set up already; a core process that was given up on after its crashes is started again
-      // here, or every call failed until the app was relaunched
-      if (!coreProcessGivenUp) return '';
+      // here, and one that came back on another port is reached there, or every call failed until
+      // the app was relaunched
+      if (!frontNeedsSetup) return '';
       final error = await super.setup(directories, debug, mode);
       if (error.isEmpty) _listenForeground();
       return error;
@@ -291,9 +292,17 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
       throw StateError('VPN is unavailable in this build. Proxy modes are available.');
     }
     _suppressClientChanges = true;
+    final stops = _stops;
+    final start = ++_starts;
+    void checkStopped() {
+      if (_starts != start) throw const StartReplaced();
+      if (_stops != stops) throw StateError('Stopped by the user while it started.');
+    }
+
     try {
       // Quiet: do not publish Stopped mid-connect (that flashed "tap to connect" with no error).
-      await stop(quiet: true);
+      await stop(byUser: false, quiet: true);
+      checkStopped();
       _status.add(const CoreStatus.starting());
       if (useTunnel) {
         _usingVPN = true;
@@ -301,6 +310,7 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
         // Save content rather than the app's profile path. The extension or root service must be
         // able to apply it without reading the app's working directory.
         final snapshot = await snapshotConfiguration(path);
+        checkStopped();
         final state = await _methods.invokeMapMethod<String, dynamic>('start', {
           'configContent': snapshot.$1,
           'resources': snapshot.$2,
@@ -328,15 +338,19 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
         );
         _checkResponse(response);
       }
+      checkStopped();
       _status.add(const CoreStatus.started());
     } catch (error) {
+      if (_starts != start) throw const StartReplaced(); // the state is the newer one's
       _startingVPN = false;
       final message = error is PlatformException ? (error.message ?? error.toString()) : error.toString();
       // startFailed so the status stream carries a ConnectionFailure (not a silent Disconnected).
-      _status.add(CoreStatus.stopped(alert: CoreAlert.startFailed, message: message));
+      _status.add(
+        _stops != stops ? const CoreStatus.stopped() : CoreStatus.stopped(alert: CoreAlert.startFailed, message: message),
+      );
       rethrow;
     } finally {
-      _suppressClientChanges = false;
+      if (_starts == start) _suppressClientChanges = false;
       _notifyClientChange();
     }
   }
@@ -394,7 +408,7 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
               configContent: snapshot.$1,
               configName: name,
               settingsJson: settings,
-              resources: snapshot.$2,
+              resources: snapshot.$2.entries,
               disableMemoryLimit: disableMemoryLimit,
               ownerPid: pid,
               proxyOnly: proxyOnly,
@@ -418,14 +432,20 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
     }
   }
 
+  /// Counts the user's stops: a start that one came during is not made.
+  int _stops = 0;
+
+  /// Counts the starts: one that ends after a newer one began leaves the state to that one.
+  int _starts = 0;
+
   /// Stops the root engine via AdminBg.Stop (Core.Stop is intentionally denied on :18020).
   /// Returns true when the RPC completed without error.
-  Future<bool> _stopAdminBgEngine() async {
+  Future<bool> _stopAdminBgEngine({required bool byUser}) async {
     final client = _adminBgClientOrNull();
     if (client == null) return false;
     final sw = Stopwatch()..start();
     try {
-      await client.stop(Empty()).timeout(const Duration(seconds: 8));
+      await client.stop(AdminBgStopRequest(keepKillSwitch: !byUser)).timeout(const Duration(seconds: 8));
       loggy.warning('macOS stop: AdminBg.Stop ok in ${sw.elapsedMilliseconds}ms');
       return true;
     } catch (error) {
@@ -435,7 +455,11 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
   }
 
   @override
-  Future<bool> stop({bool quiet = false}) async {
+  Future<bool> stop({required bool byUser, bool quiet = false}) => _stop(byUser: byUser, quiet: quiet);
+
+  /// [nativeWait] bounds how long macOS is waited for to end the VPN; its own 60 s when null.
+  Future<bool> _stop({required bool byUser, bool quiet = false, Duration? nativeWait}) async {
+    if (byUser) _stops++;
     final total = Stopwatch()..start();
     _startingVPN = false;
     if (!quiet) {
@@ -455,7 +479,7 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
       // another `Hiddify --tunnel disconnect` (the double-stop was the long hang).
       var engineStopped = false;
       if (stopEngine) {
-        engineStopped = await _stopAdminBgEngine();
+        engineStopped = await _stopAdminBgEngine(byUser: byUser);
       } else {
         loggy.warning(
           'macOS stop: skip AdminBg.Stop (quiet=$quiet tunnel=$_tunnelServiceAvailable '
@@ -473,6 +497,8 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
         final nativeSw = Stopwatch()..start();
         final state = await _methods.invokeMapMethod<String, dynamic>('stop', {
           if (engineStopped) 'engineStopped': true,
+          if (!byUser) 'keepKillSwitch': true,
+          if (nativeWait != null) 'timeout': nativeWait.inSeconds,
         });
         loggy.warning('macOS stop: native stop in ${nativeSw.elapsedMilliseconds}ms (engineStopped=$engineStopped)');
         if (state != null) _receiveState(state);
@@ -525,9 +551,21 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
 
   @override
   Future<bool> resetTunnel() async {
-    await stop();
-    if (_vpnAvailable || _tunnelServiceAvailable) await _methods.invokeMethod<void>('reset');
-    return true;
+    final hasProfile = _vpnAvailable || _tunnelServiceAvailable;
+    try {
+      try {
+        await _stop(byUser: true, nativeWait: const Duration(seconds: 5));
+      } catch (e) {
+        // the profile is reset because something hangs: removing it ends the VPN, whether its core answers or not
+        if (!hasProfile) rethrow;
+        loggy.warning('the core did not stop before the reset of the VPN profile: $e');
+      }
+      if (hasProfile) await _methods.invokeMethod<void>('reset');
+      return true;
+    } finally {
+      // a stop that failed said "stopping" and nothing after it, which left the home button dead
+      _status.add(const CoreStatus.stopped());
+    }
   }
 
   /// The tunnel service (root launchd) keeps the kill switch's firewall; a Network Extension cannot.

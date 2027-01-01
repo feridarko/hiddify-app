@@ -102,9 +102,14 @@ abstract class ConfigOptions {
     mapTo: (value) => value.key,
   );
 
+  /// Blocks the traffic of a rule whose proxy filter can not be applied (no proxy matches it, or extra security is
+  /// on), where it goes through the main proxy otherwise. The user's alone: a subscription can not set it.
+  static final strictProxyFilter = PreferencesNotifier.create<bool, bool>("strict-proxy-filter", false);
+
   /// Uses Wi-Fi, mobile data and Ethernet at once. Off by default: it spends mobile data while Wi-Fi
-  /// is on. Android reads the key too (Settings.networkBonding), to keep mobile data up.
-  static final networkBonding = PreferencesNotifier.create<bool, bool>("network-bonding", false);
+  /// is on. Android reads the key too (Settings.combineNetworks), to keep mobile data up.
+  /// The key keeps its first name: it is in the users' settings, and the core reads it.
+  static final combineNetworks = PreferencesNotifier.create<bool, bool>("network-bonding", false);
 
   static final ipv6Mode = PreferencesNotifier.create<IPv6Mode, String>(
     "ipv6-mode",
@@ -129,6 +134,11 @@ abstract class ConfigOptions {
     ]),
     validator: (value) => value.isNotBlank,
   );
+
+  /// Only [remoteDnsAddress] answers the names of what goes through the proxy: the core adds no
+  /// fallback server, and a profile's own remote DNS is not applied (#3058). Off by default, as names
+  /// do not resolve while that server does not answer. On the DNS page and the kill switch page.
+  static final remoteDnsOnly = PreferencesNotifier.create<bool, bool>("remote-dns-only", false);
 
   static final remoteDnsDomainStrategy = PreferencesNotifier.create<DomainStrategy, String>(
     "remote-dns-domain-strategy",
@@ -256,6 +266,11 @@ abstract class ConfigOptions {
   /// The kill switch has a row in the quick settings also while off; while on it always has one.
   static final killSwitchInQuickSettings = PreferencesNotifier.create<bool, bool>("kill-switch-quick", false);
 
+  /// The leak test suggests the time zone of the exit, and runs again as the exit changes (hiddify-core
+  /// #294). On the kill switch page, and it works with the kill switch off too. Off by default, and
+  /// not in [preferences]: only the user turns it on, never an imported settings file.
+  static final suggestExitTimeZone = PreferencesNotifier.create<bool, bool>("suggest-exit-time-zone", false);
+
   /// The kill switch is on and only a hold stops the VPN.
   static final killSwitchHoldToStop = Provider<bool>((ref) => ref.watch(killSwitch) && ref.watch(killSwitchHold));
 
@@ -322,6 +337,10 @@ abstract class ConfigOptions {
 
   /// How many proxies a speed test of the list tests, the fastest by their ping; 0 for all of them.
   static final uploadTestLimit = PreferencesNotifier.create<int, int>("upload-test-limit", 20);
+
+  /// How many proxies a speed test of the list measures at once. More end sooner, but share the
+  /// device's link, so each shows a lower speed than it has.
+  static final speedTestParallel = PreferencesNotifier.create<int, int>("speed-test-parallel", 1);
 
   /// Whether a speed test measures download or upload.
   static final speedTestDirection = PreferencesNotifier.create<SpeedTestDirection, String>(
@@ -399,10 +418,14 @@ abstract class ConfigOptions {
 
   static final enableTlsFragment = PreferencesNotifier.create<bool, bool>("enable-tls-fragment", false);
 
+  /// What the fragment cuts: the whole ClientHello, only its part up to the end of the server name (the rest goes in
+  /// one write, and the pauses together are short: hiddify-core `fragment-max-delay`), or the first packets.
+  static const fragmentPacketChoices = ["tlshello", "sni", "1-1", "1-2", "1-3", "1-4", "1-5"];
+
   static final fragmentPackets = PreferencesNotifier.create<String, String>(
     "fragment-packets",
     "tlshello",
-    possibleValues: ["tlshello", "1-1", "1-2", "1-3", "1-4", "1-5"],
+    possibleValues: fragmentPacketChoices,
   );
 
   static final tlsFragmentSize = PreferencesNotifier.create<OptionalRange, String>(
@@ -432,7 +455,7 @@ abstract class ConfigOptions {
 
   /// An allowed SNI the core sends in a fake ClientHello before the real one; empty is off. With
   /// the raw-packet methods the core sends it only with administrator/root rights; with fake-ttl it
-  /// needs none, but only on Linux and Android. Never on iOS.
+  /// needs none, but only on Linux and Android; with embed it needs none on any system, iOS too.
   static final tlsSpoofSni = PreferencesNotifier.create<String, String>(
     "tls-spoof-sni",
     "",
@@ -462,15 +485,30 @@ abstract class ConfigOptions {
   /// (hiddify-core#257).
   static const tlsSpoofFakeTtl = "fake-ttl";
 
-  static const tlsSpoofMethods = [...tlsSpoofRawMethods, tlsSpoofFakeTtl];
+  /// Puts the fake inside the real ClientHello: no rights needed on any system, and the only method iOS
+  /// can send (#3212).
+  static const tlsSpoofEmbed = "embed";
+
+  static const tlsSpoofMethods = [...tlsSpoofRawMethods, tlsSpoofFakeTtl, tlsSpoofEmbed];
+
+  /// The method a system can only use, whatever is stored (an older default, an imported settings file):
+  /// null where there is a choice.
+  static String? tlsSpoofOnlyMethod({required bool isAndroid, required bool isIOS}) => isAndroid
+      ? tlsSpoofFakeTtl
+      : isIOS
+      ? tlsSpoofEmbed
+      : null;
+
+  static String? get _tlsSpoofOnlyMethodHere =>
+      tlsSpoofOnlyMethod(isAndroid: PlatformUtils.isAndroid, isIOS: PlatformUtils.isIOS);
 
   /// Whether the core needs administrator/root rights to send the SNI spoof with [method].
-  static bool tlsSpoofNeedsAdmin(String method) => method != tlsSpoofFakeTtl;
+  static bool tlsSpoofNeedsAdmin(String method) => tlsSpoofRawMethods.contains(method);
 
   static final tlsSpoofMethod = PreferencesNotifier.create<String, String>(
     "tls-spoof-method",
-    // Android cannot send raw packets: fake-ttl is its only method there
-    PlatformUtils.isAndroid ? tlsSpoofFakeTtl : "wrong-sequence",
+    // a phone cannot send raw packets
+    _tlsSpoofOnlyMethodHere ?? "wrong-sequence",
     // an imported settings file may hold any text: the core's TLS client refuses an unknown method
     validator: (value) => tlsSpoofMethods.contains(value),
     possibleValues: tlsSpoofMethods,
@@ -504,14 +542,14 @@ abstract class ConfigOptions {
   static final chainStatus = PreferencesNotifier.create<ChainStatus, String>(
     "chain-status",
     ChainStatus.off,
-    mapFrom: ChainStatus.values.byName,
+    mapFrom: ChainStatus.fromStored,
     mapTo: (value) => value.name,
   );
 
   static final extraSecurityPsiphonRegion = PreferencesNotifier.create<PsiphonRegion, String>(
     "extra-security-psiphon-region",
     PsiphonRegion.auto,
-    mapFrom: PsiphonRegion.values.byName,
+    mapFrom: PsiphonRegion.parse,
     mapTo: (value) => value.name,
   );
 
@@ -531,7 +569,7 @@ abstract class ConfigOptions {
   static final unblockerPsiphonRegion = PreferencesNotifier.create<PsiphonRegion, String>(
     "unblocker-psiphon-region",
     PsiphonRegion.auto,
-    mapFrom: PsiphonRegion.values.byName,
+    mapFrom: PsiphonRegion.parse,
     mapTo: (value) => value.name,
   );
 
@@ -717,6 +755,10 @@ abstract class ConfigOptions {
     "unblocker.warp.license-key",
     "lan-sharing-password",
     "app-proxy-secret",
+    "github-proxy",
+    "lan-sharing-trusted-wifi",
+    "lan-sharing-allowed-ips",
+    "unblocker.psiphon.conduit-pairing-id",
   };
 
   static final Map<String, StateNotifierProvider<PreferencesNotifier, dynamic>> preferences = {
@@ -732,9 +774,11 @@ abstract class ConfigOptions {
     "block-quic": blockQuic,
     "unowned-tun": unownedTun,
     "default-outbound": defaultOutbound,
-    "network-bonding": networkBonding,
+    "strict-proxy-filter": strictProxyFilter,
+    "network-bonding": combineNetworks,
     "ipv6-mode": ipv6Mode,
     "remote-dns-address": remoteDnsAddress,
+    "remote-dns-only": remoteDnsOnly,
     "remote-dns-domain-strategy": remoteDnsDomainStrategy,
     "direct-dns-address": directDnsAddress,
     "direct-dns-domain-strategy": directDnsDomainStrategy,
@@ -758,6 +802,7 @@ abstract class ConfigOptions {
     "transfer-check.download-bytes": realSpeedTestDownloadBytes,
     "upload-test-size": uploadTestSize,
     "upload-test-limit": uploadTestLimit,
+    "speed-test-parallel": speedTestParallel,
     "speed-test-direction": speedTestDirection,
     "clash-api-port": clashApiPort,
     "find-process": findProcess,
@@ -771,6 +816,7 @@ abstract class ConfigOptions {
     "lan-sharing-trust-wired": lanSharingTrustWired,
     "local-proxy-auth": localProxyAuth,
     "local-proxy-in-vpn": localProxyInVpn,
+    "enable-fake-dns": enableFakeDns,
     // "enable-dns-routing": enableDnsRouting,
 
     // mux
@@ -791,7 +837,10 @@ abstract class ConfigOptions {
     "tls-tricks.spoof-method": tlsSpoofMethod,
     "tls-tricks.spoof-ttl": tlsSpoofTtl,
 
+    "chain-status": chainStatus,
+
     // EXTRA-SECURITY
+    "extra-security.mode": extraSecurityMode,
     // warp
     "extra-security.warp.license-key": extraSecurityWarpLicenseKey,
     "extra-security.warp.tunnel": extraSecurityWarpTunnel,
@@ -804,6 +853,7 @@ abstract class ConfigOptions {
     "extra-security.profile.id": extraSecurityProfileId,
 
     // UNBLOCKER
+    "unblocker.mode": unblockerMode,
     // warp
     "unblocker.warp.license-key": unblockerWarpLicenseKey,
     "unblocker.warp.tunnel": unblockerWarpTunnel,
@@ -827,6 +877,10 @@ abstract class ConfigOptions {
     // profile
     "unblocker.profile.id": unblockerProfileId,
   };
+
+  /// The options as the user set them, before the kill switch changes any ([singboxConfigOptions]):
+  /// what an options file is made from, or an import would make the kill switch's values the user's own.
+  static final ownSingboxConfigOptions = Provider<SingboxConfigOption>(_singboxConfigOptions);
 
   static final singboxConfigOptions = Provider<SingboxConfigOption>((ref) {
     // final region = ref.watch(Preferences.region);
@@ -870,7 +924,7 @@ abstract class ConfigOptions {
     //   _ => <SingboxRule>[],
     // };
 
-    final options = _singboxConfigOptions(ref);
+    final options = ref.watch(ownSingboxConfigOptions);
     // the kill switch is the VPN's: where there is none, it would only fail the connection
     return ref.watch(killSwitch) && PlatformUtils.hasVpn
         ? SingboxConfigOption.fromJson(
@@ -885,7 +939,9 @@ abstract class ConfigOptions {
 
   static SingboxConfigOption _singboxConfigOptions(Ref ref) {
     final mode = ref.watch(serviceMode);
-    final appProxy = ref.watch(appProxyProvider);
+    final appProxy = PlatformUtils.isAndroid || ref.watch(defaultOutbound) == DefaultOutbound.block
+        ? ref.watch(appProxyProvider)
+        : null;
     final level = ref.watch(logLevel);
     // a trace session's end goes with trace only: the session starts before the level changes and
     // ends after it changes back, so each is one change of these options, one reconnect
@@ -907,9 +963,11 @@ abstract class ConfigOptions {
       blockQuic: ref.watch(blockQuic),
       unownedTun: ref.watch(unownedTun),
       defaultOutbound: ref.watch(defaultOutbound),
-      networkBonding: ref.watch(networkBonding),
+      strictProxyFilter: ref.watch(strictProxyFilter),
+      combineNetworks: ref.watch(combineNetworks),
       ipv6Mode: ref.watch(ipv6Mode),
       remoteDnsAddress: ref.watch(remoteDnsAddress),
+      remoteDnsOnly: ref.watch(remoteDnsOnly),
       remoteDnsDomainStrategy: ref.watch(remoteDnsDomainStrategy),
       directDnsAddress: ref.watch(directDnsAddress),
       directDnsDomainStrategy: ref.watch(directDnsDomainStrategy),
@@ -966,14 +1024,15 @@ abstract class ConfigOptions {
       // ),
       tlsTricks: SingboxTlsTricks(
         enableFragment: ref.watch(enableTlsFragment),
+        fragmentPackets: ref.watch(fragmentPackets),
         fragmentSize: ref.watch(tlsFragmentSize),
         fragmentSleep: ref.watch(tlsFragmentSleep),
         mixedSniCase: ref.watch(enableTlsMixedSniCase),
         enablePadding: ref.watch(enableTlsPadding),
         paddingSize: ref.watch(tlsPaddingSize),
         spoofSni: ref.watch(tlsSpoofSni).trim(),
-        // the page shows fake-ttl there too, when an older default left a raw method stored
-        spoofMethod: PlatformUtils.isAndroid ? tlsSpoofFakeTtl : ref.watch(tlsSpoofMethod),
+        // the page shows a phone's only method too, when an older default left a raw one stored
+        spoofMethod: _tlsSpoofOnlyMethodHere ?? ref.watch(tlsSpoofMethod),
         spoofTtl: ref.watch(tlsSpoofTtl),
       ),
       chainStatus: ref.watch(chainStatus),
@@ -1049,9 +1108,12 @@ class ConfigOptionRepository with ExceptionHandler, InfraLogger {
       Either.tryCatch(() => _getConfigOptions(), ConfigOptionFailure.unexpected).flatMap(
         (options) => Either.tryCatch(() {
           final own = options.toJson();
-          final merged = keepOwnDnsBehindExtraSecurity(
+          final merged = keepOwnRemoteDnsOnly(
             own,
-            ProfileParser.applyProfileOverride(options.toJson(), profileOverride),
+            keepOwnDnsBehindExtraSecurity(
+              own,
+              ProfileParser.applyProfileOverride(options.toJson(), profileOverride),
+            ),
           );
           // a profile does not undo the kill switch, nor turn it or its firewall on or off
           final kept = keepOwnBlockQuic(own, keepOwnKillSwitch(own, merged));
@@ -1085,7 +1147,9 @@ class ConfigOptionRepository with ExceptionHandler, InfraLogger {
   /// rules or the region rule of the routing list. Without these, a proxy-mode app, a route around
   /// the TUN or a site of the region shows the user's own network. With [customRouting] the user
   /// has agreed that the sites their routing sends direct see their IP, so the region stays; that
-  /// traffic leaves from the core's own sockets, which the kill switch lets out. With [applePush],
+  /// traffic leaves from the core's own sockets, which the kill switch lets out. Without it, the
+  /// traffic no rule matches takes the proxy also where the user chose direct (`default-outbound`),
+  /// and connections with no owning app do not go around it (`unowned-tun`). With [applePush],
   /// Apple's push notifications take the proxy before any rule of the list ([_applePushRules]).
   @visibleForTesting
   static Map<String, dynamic> withKillSwitch(
@@ -1109,7 +1173,11 @@ class ConfigOptionRepository with ExceptionHandler, InfraLogger {
       'enable-tun': true,
       'set-system-proxy': false,
       'strict-route': true,
-      if (!customRouting) 'region': Region.other.name,
+      if (!customRouting) ...{
+        'region': Region.other.name,
+        if (options['default-outbound'] == DefaultOutbound.direct.key) 'default-outbound': DefaultOutbound.proxy.key,
+        if (options['unowned-tun'] == UnownedTun.bypass.key) 'unowned-tun': UnownedTun.off.key,
+      },
       if (rules != null) 'route-rule': {...?routing, 'rules': rules},
     };
   }
@@ -1142,6 +1210,15 @@ class ConfigOptionRepository with ExceptionHandler, InfraLogger {
     if (merged['chain-status'] != ChainStatus.extraSecurity.key) return merged;
     return {...merged, 'remote-dns-address': own['remote-dns-address']};
   }
+
+  /// While the user lets only their own remote DNS answer, a profile does not put its own in its
+  /// place; whether that is on is the user's alone.
+  @visibleForTesting
+  static Map<String, dynamic> keepOwnRemoteDnsOnly(Map<String, dynamic> own, Map<String, dynamic> merged) => {
+    ...merged,
+    'remote-dns-only': own['remote-dns-only'],
+    if (own['remote-dns-only'] == true) 'remote-dns-address': own['remote-dns-address'],
+  };
 }
 
 typedef _Preference<T, P> = StateNotifierProvider<PreferencesNotifier<T, P>, T>;

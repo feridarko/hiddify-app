@@ -26,9 +26,12 @@ class AboutPage extends HookConsumerWidget {
     final appInfo = ref.watch(appInfoProvider).requireValue;
     final appUpdate = ref.watch(appUpdateNotifierProvider);
 
-    ref.listen(appUpdateNotifierProvider, (_, next) async {
+    // Only a check started here says how it ended here: the app also checks by itself every hour, and
+    // offers what it finds in its own dialog (App).
+    Future<void> checkForUpdate() async {
+      final result = await ref.read(appUpdateNotifierProvider.notifier).check();
       if (!context.mounted) return;
-      switch (next) {
+      switch (result) {
         case AppUpdateStateAvailable(:final versionInfo) || AppUpdateStateIgnored(:final versionInfo):
           return await ref
               .read(dialogNotifierProvider.notifier)
@@ -40,7 +43,7 @@ class AboutPage extends HookConsumerWidget {
         default:
           break;
       }
-    });
+    }
 
     final conditionalTiles = [
       if (appInfo.release.allowCustomUpdateChecker)
@@ -50,9 +53,7 @@ class AboutPage extends HookConsumerWidget {
             AppUpdateStateChecking() => const SizedBox(width: 24, height: 24, child: CircularProgressIndicator()),
             _ => const Icon(Icons.sync_rounded),
           },
-          onTap: () async {
-            await ref.read(appUpdateNotifierProvider.notifier).check();
-          },
+          onTap: checkForUpdate,
         ),
       if (appInfo.release.allowCustomUpdateChecker)
         SwitchListTile.adaptive(
@@ -114,7 +115,15 @@ class AboutPage extends HookConsumerWidget {
                     children: [
                       Text(t.common.appTitle, style: Theme.of(context).textTheme.titleLarge),
                       const Gap(4),
-                      Text("${t.common.version} ${appInfo.presentVersion}"),
+                      Text.rich(
+                        TextSpan(
+                          text: "${t.common.version} ",
+                          children: [
+                            // in English in every language: in Persian it was "b6.۶.۲.۲"
+                            TextSpan(text: "\u2066${appInfo.presentVersion}\u2069", locale: const Locale("en")),
+                          ],
+                        ),
+                      ),
                       const Gap(2),
                       const BuildVersions(),
                     ],
@@ -179,6 +188,7 @@ class AboutPage extends HookConsumerWidget {
               ),
             ]),
           ),
+          SliverToBoxAdapter(child: SizedBox(height: MediaQuery.paddingOf(context).bottom)),
         ],
       ),
     );
