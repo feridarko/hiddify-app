@@ -1,3 +1,5 @@
+import 'package:hiddify/features/proxy/model/proxy_entity.dart';
+import 'package:hiddify/features/proxy/overview/proxies_overview_notifier.dart';
 import 'package:hiddify/features/home/widget/nexora_background.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
@@ -10,9 +12,9 @@ import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-const _purple = Color(0xFF2FBF7F);
-const _light = Color(0xFF8FE3B8);
-const _card = Color(0xCC0C1713);
+const _purple = Color(0xFFE93560);
+const _light = Color(0xFFFF8FAB);
+const _card = Color(0xCC17171D);
 
 class NexoraHome extends HookConsumerWidget {
   const NexoraHome({super.key});
@@ -37,7 +39,7 @@ class NexoraHome extends HookConsumerWidget {
       Connecting() || Waiting() || HotReloading() => ('در حال اتصال…', 'لغو', Colors.amber),
       Disconnecting() => ('در حال قطع…', '…', Colors.amber),
       NoAvailableProxies() => ('سروری پاسخ نمی‌دهد', 'قطع', Colors.redAccent),
-      _ => ('آماده اتصال', 'اتصال', Colors.greenAccent),
+      _ => ('محافظت نشده', 'اتصال', Colors.orange),
     };
 
     Future<void> tap() async {
@@ -77,7 +79,7 @@ class NexoraHome extends HookConsumerWidget {
             image: DecorationImage(
               image: AssetImage('assets/images/world_map.png'),
               alignment: Alignment(0, -.6),
-              opacity: .35,
+              opacity: .25,
               colorFilter: ColorFilter.mode(_purple, BlendMode.srcIn),
             ),
           ),
@@ -116,24 +118,22 @@ class NexoraHome extends HookConsumerWidget {
                     builder: (context, child) {
                       final wave = 1 - (2 * pulse.value - 1).abs();
                       return Container(
-                        width: 210,
-                        height: 210,
-                        padding: const EdgeInsets.all(8),
+                        width: 220,
+                        height: 220,
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          gradient: SweepGradient(
-                            colors: const [_purple, _light, _purple, Color(0xFF0E4A32), _purple],
-                            transform: GradientRotation(pulse.value * 6.28318),
-                          ),
+                          color: const Color(0xFF17171D),
+                          border: Border.all(color: _purple.withValues(alpha: .35 + .35 * wave), width: 3),
                           boxShadow: [
-                            BoxShadow(color: _purple, blurRadius: 24 + 36 * wave, spreadRadius: 2 + 8 * wave),
+                            BoxShadow(color: _purple.withValues(alpha: .35), blurRadius: 30 + 30 * wave),
                           ],
                         ),
                         child: child,
                       );
                     },
                     child: Material(
-                      color: const Color(0xFF07100C),
+                      color: status.value is Connected ? const Color(0xFF1F9D74) : _purple,
                       shape: const CircleBorder(),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
@@ -141,8 +141,8 @@ class NexoraHome extends HookConsumerWidget {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.power_settings_new_rounded, size: 70),
-                            Text(action, style: const TextStyle(fontSize: 18)),
+                            const Icon(Icons.power_settings_new_rounded, size: 70, color: Colors.white),
+                            Text(action, style: const TextStyle(fontSize: 18, color: Colors.white)),
                           ],
                         ),
                       ),
@@ -173,6 +173,7 @@ class NexoraHome extends HookConsumerWidget {
                     },
                   ),
                 ),
+                const _QuickServers(),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -185,7 +186,7 @@ class NexoraHome extends HookConsumerWidget {
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: _purple,
-                    foregroundColor: const Color(0xFF03130C),
+                    foregroundColor: const Color(0xFFFFFFFF),
                     minimumSize: const Size.fromHeight(56),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
@@ -199,6 +200,40 @@ class NexoraHome extends HookConsumerWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Quick picks from the core's main group; shown only while the core runs.
+class _QuickServers extends ConsumerWidget {
+  const _QuickServers();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(serviceRunningProvider)) return const SizedBox.shrink();
+    final group = ref.watch(proxiesOverviewNotifierProvider).value;
+    if (group == null) return const SizedBox.shrink();
+
+    final auto = group.items.where((e) => e.tag == lowestGroupTag);
+    final servers = group.items.where((e) => !e.isGroup && e.urlTestDelay > 0 && e.urlTestDelay < 65000).toList()
+      ..sort((a, b) => a.urlTestDelay.compareTo(b.urlTestDelay));
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final item in [...auto, ...servers.take(6)])
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: ChoiceChip(
+                selected: group.selected == item.tag,
+                label: Text(item.tag == lowestGroupTag ? 'بهترین' : '${item.name}  ${item.urlTestDelay} ms'),
+                onSelected: (_) =>
+                    ref.read(proxiesOverviewNotifierProvider.notifier).changeProxy(group.tag, item.tag),
+              ),
+            ),
+        ],
       ),
     );
   }

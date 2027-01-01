@@ -26,12 +26,12 @@ class NexoraScaffold extends HookConsumerWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Image.asset('assets/images/nexora_bg.jpg', fit: BoxFit.cover),
+        const ColoredBox(color: Color(0xFF0B0B0F)),
         RepaintBoundary(child: CustomPaint(painter: _SkyPainter(move))),
         Theme(
           data: theme.copyWith(
             appBarTheme: theme.appBarTheme.copyWith(backgroundColor: Colors.transparent),
-            cardTheme: theme.cardTheme.copyWith(color: const Color(0xB30C1713)),
+            cardTheme: theme.cardTheme.copyWith(color: const Color(0xB317171D)),
           ),
           child: Scaffold(backgroundColor: Colors.transparent, appBar: appBar, body: body),
         ),
@@ -52,7 +52,7 @@ class _SkyPainter extends CustomPainter {
     final star = Paint();
     for (var i = 0; i < 45; i++) {
       final alpha = .15 + .7 * (0.5 + 0.5 * math.sin(t * (1 + i % 4) + i));
-      star.color = const Color(0xFFCFF5E1).withValues(alpha: alpha);
+      star.color = const Color(0xFFFFE1E8).withValues(alpha: alpha);
       canvas.drawCircle(Offset((i * 97.3) % size.width, (i * 211.7) % (size.height * .7)), 1.0 + i % 3 * .5, star);
     }
     for (var w = 0; w < 2; w++) {
@@ -66,7 +66,7 @@ class _SkyPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2
-          ..color = const Color(0xFF3FCF8E).withValues(alpha: .5),
+          ..color = const Color(0xFFFF3D6E).withValues(alpha: .5),
       );
     }
   }
