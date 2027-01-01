@@ -10,9 +10,9 @@ import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-const _purple = Color(0xFF2FBF7F);
-const _light = Color(0xFF8FE3B8);
-const _card = Color(0xCC0C1713);
+const _purple = Color(0xFF00D9FF);
+const _light = Color(0xFF8CEEFF);
+const _card = Color(0xE6080D14);
 
 class NexoraHome extends HookConsumerWidget {
   const NexoraHome({super.key});
@@ -33,11 +33,11 @@ class NexoraHome extends HookConsumerWidget {
     }, [still]);
 
     final (String label, String action, Color dot) = switch (status.value) {
-      Connected() => ('متصل', 'قطع', Colors.greenAccent),
+      Connected() => ('متصل', 'قطع', Color(0xFF00D9FF)),
       Connecting() || Waiting() || HotReloading() => ('در حال اتصال…', 'لغو', Colors.amber),
       Disconnecting() => ('در حال قطع…', '…', Colors.amber),
       NoAvailableProxies() => ('سروری پاسخ نمی‌دهد', 'قطع', Colors.redAccent),
-      _ => ('آماده اتصال', 'اتصال', Colors.greenAccent),
+      _ => ('آماده اتصال', 'اتصال', Color(0xFF00D9FF)),
     };
 
     Future<void> tap() async {
@@ -122,7 +122,7 @@ class NexoraHome extends HookConsumerWidget {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           gradient: SweepGradient(
-                            colors: const [_purple, _light, _purple, Color(0xFF0E4A32), _purple],
+                            colors: const [_purple, _light, _purple, Color(0xFF063B55), _purple],
                             transform: GradientRotation(pulse.value * 6.28318),
                           ),
                           boxShadow: [
@@ -133,7 +133,7 @@ class NexoraHome extends HookConsumerWidget {
                       );
                     },
                     child: Material(
-                      color: const Color(0xFF07100C),
+                      color: const Color(0xFF050A12),
                       shape: const CircleBorder(),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
@@ -185,7 +185,7 @@ class NexoraHome extends HookConsumerWidget {
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: _purple,
-                    foregroundColor: const Color(0xFF03130C),
+                    foregroundColor: const Color(0xFF001018),
                     minimumSize: const Size.fromHeight(56),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
